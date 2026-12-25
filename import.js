@@ -1,4 +1,4 @@
-import {categories,months,types,norm,parseAmount,pad,currencies,validDate,put,active,allCategories} from './core.js';
+import {categories,months,types,norm,parseAmount,pad,currencies,validDate,put,active,allCategories,canEdit} from './core.js';
 
 // Narrow, read-only XLSX reader. Never executes scripts, formulas or external links.
 // Reads cached values and checks the source's own totals before proposing any changes.
@@ -188,27 +188,28 @@ export function remap(result,reverse){
   if(!reverse)return result;
   return {...result,rows:result.rows.map(r=>({...r,owner:r.owner==='a'?'b':r.owner==='b'?'a':r.owner}))};
 }
-export function inspectImport(book,rows){
+export function inspectImport(book,rows,profile=undefined){
   const seen=new Set(),ids=new Map(book.entries.map(x=>[x.id,x])),known=active(book.entries);
   const fingerprint=r=>[r.type,r.date,r.currency,r.amount,r.owner,norm(r.title)].join('|');
   const knownKeys=new Set(known.map(fingerprint));
-  const ready=[],skip=[],conflicts=[];
+  const ready=[],skip=[],conflicts=[],restricted=[];
   for(const r of rows){
     const key=fingerprint(r),existing=r.id&&ids.get(r.id);
     if(existing){
       if(existing.deleted||fingerprint(existing)===key)skip.push(r);else conflicts.push(r);
       continue;
     }
+    if(profile!==undefined&&!canEdit(profile,r.owner)){restricted.push(r);continue}
     if((!r.id&&seen.has(key))||knownKeys.has(key)){skip.push(r);continue}
     if(r.monthly&&known.some(x=>x.date.slice(0,7)===r.date.slice(0,7)&&x.currency===r.currency&&x.amount===r.amount&&x.type===r.type&&(x.category===r.category||norm(x.title)===norm(r.title)))){
       conflicts.push(r);continue;
     }
     seen.add(key);ready.push(r);
   }
-  return {ready,skip,conflicts};
+  return {ready,skip,conflicts,restricted};
 }
-export function applyImport(book,rows){
-  const check=inspectImport(book,rows);
+export function applyImport(book,rows,profile=undefined){
+  const check=inspectImport(book,rows,profile);
   for(const r of check.ready)put(book.entries,r);
   return check;
 }

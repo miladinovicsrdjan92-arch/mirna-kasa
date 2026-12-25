@@ -216,6 +216,11 @@ tfoot td,tfoot th:first-child{font-weight:710;background:var(--mint);border:0}
 .category-grid .list-action{border:1px solid var(--line);border-radius:12px;padding:14px}
 .list-action>.ico{margin-left:auto;color:var(--muted)}
 .list-action small{line-height:1.45}
+.list-action.readonly,.notice.readonly{display:flex;align-items:center;gap:12px;color:var(--muted);cursor:default}
+.notice.readonly,.list-action.readonly:hover,.field input[readonly]{background:#f4f6f9}
+.main-inner>.notice{margin-bottom:16px}
+.main-inner>.notice.readonly{background:#eaf2f9;color:#36526d}
+.readonly>span:last-child{flex:1;min-width:0}
 .settings-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .settings-grid h2{margin-bottom:12px}
 .settings-grid h2+.list-action{border-top:0}

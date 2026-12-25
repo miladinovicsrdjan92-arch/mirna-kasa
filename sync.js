@@ -1,6 +1,6 @@
 import {url,publicKey,emailMode} from './sync-config.js';
-import {checkBook,merge} from './core.js';
-import {seal,unseal} from './vault.js';
+import {checkBook,merge,mergeForProfile} from './core.js';
+import {seal,sealChanges,remoteBook} from './vault.js';
 
 export const configured=/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url)&&/^sb_publishable_[\w-]+$/.test(publicKey);
 export const invitationsReady=configured&&emailMode==='code';
@@ -11,6 +11,9 @@ const messages={
   MK_NO_ACCESS:'Ovaj nalog nema pristup kasi. Proveri poziv sa vlasnikom.',
   MK_EXPIRED:'Poziv je istekao, povučen je ili pripada drugoj adresi. Zatraži novi poziv.',
   MK_OWNER_ONLY:'Samo vlasnik kase može da upravlja pozivima.',
+  MK_PROFILE:'Možeš da menjaš samo svoje i zajedničke stavke.',
+  MK_SETUP:'Vlasnik prvo treba da otvori i uskladi kasu u novoj verziji.',
+  MK_PARTS:'Server nije prihvatio izmene. Proveri verziju aplikacije i veličinu podataka.',
   MK_BAD_INVITE:'Izaberi slobodan profil i proveri adresu novog člana.',
   MK_OCCUPIED:'Adresa ili profil već imaju nalog ili poziv. Proveri listu članova.',
   MK_WAIT:'Sačekaj minut pre ponovnog slanja.'
@@ -81,7 +84,7 @@ export async function refresh(s){
   const updated=s.expires>Date.now()+90000?s:session(await request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:s.refresh}}));
   if(updated===s&&s.role&&s.owner)return s;
   const next=await identify(updated);
-  if(next.user!==s.user||next.role==='pending'||(s.owner&&s.owner!==next.owner))throw Error(messages.MK_NO_ACCESS);
+  if(next.user!==s.user||next.role==='pending'||(s.owner&&s.owner!==next.owner)||(s.profile&&s.profile!==next.profile))throw Error(messages.MK_NO_ACCESS);
   return next;
 }
 export const disconnect=s=>request('/auth/v1/logout?scope=local',{method:'POST',session:s});
@@ -102,31 +105,45 @@ export async function acceptInvite(s){
   const {invitation,deadline,...rest}=s;
   return {...rest,...info};
 }
-export const readRemote=(s,after=0)=>rpc(s,'pull',{p_owner:s.owner,p_after:after});
+export async function readRemote(s,after=0){
+  const result=await rpc(s,'pull',{p_owner:s.owner,p_after:after});
+  if(result&&(result.protocol!==2||result.profile!==s.profile))throw Error('Proveri prijavu i verziju kase. Slanje je zaustavljeno.');
+  return result;
+}
 export async function pushRemote(s,revision,payload){
   if(!s.owner||(!revision&&(s.role!=='owner'||s.owner!==s.user||!s.profile)))throw Error(messages.MK_OWNER_ONLY);
-  const where=revision?`?owner_id=eq.${encodeURIComponent(s.owner)}&revision=eq.${revision}`:'';
-  const body=revision?{revision:revision+1,payload}:{owner_id:s.owner,owner_profile:s.profile,revision:1,payload};
-  const rows=await request(table+where+(where?'&':'?')+'select=revision',{method:revision?'PATCH':'POST',session:s,body});
+  if(revision)return rpc(s,'push',{p_owner:s.owner,p_after:revision,p_profile:s.profile,p_parts:payload});
+  const body={owner_id:s.owner,owner_profile:s.profile,revision:1,payload};
+  const rows=await request(table+'?select=revision',{method:'POST',session:s,body});
   return rows[0]?.revision||0;
 }
-// Conditional writes prevent two phones from silently replacing each other.
-// Merging by ID also preserves deletions against stale offline copies.
+// Retry against the latest authoritative snapshot. Never send an entire
+// replacement vault over the authenticated update path.
 export async function reconcile({io,keys,book,last=0,dirty=true,mayCreate=false}){
+  const {profile,role}=io.actor;
+  if(!['owner','member'].includes(role)||!profile)throw Error(messages.MK_NO_ACCESS);
   for(let attempt=0;attempt<4;attempt++){
     const remote=await io.read(dirty?0:last);
     if(!remote&&!dirty&&last)return {book,revision:last};
-    if(!remote&&!mayCreate)throw Error('Na nalogu nema kase. Prvo poveži uređaj sa izvornim podacima.');
-    if(remote&&remote.revision<last)throw Error('Verzija na serveru je starija. Slanje je zaustavljeno.');
-    if(remote){
-      const other=checkBook(await unseal(keys,remote.payload));
-      book=merge(book,other);
-      if(JSON.stringify(book)===JSON.stringify(merge(other,other)))return {book,revision:remote.revision};
+    if(!remote){
+      if(!mayCreate||role!=='owner'||last)throw Error('Na nalogu nema kase. Prvo poveži uređaj sa izvornim podacima.');
+      await io.write(0,await seal(keys,checkBook(book)));
+      dirty=true;
+      continue;
     }
-    const revision=await io.write(remote?.revision||0,await seal(keys,book));
-    if(revision)return {book,revision};
+    if(remote.revision<last)throw Error('Verzija na serveru je starija. Slanje je zaustavljeno.');
+    const legacy=!remote.payload.parts;
+    if(legacy&&role!=='owner')throw Error(messages.MK_SETUP);
+    const other=await remoteBook(keys,remote.payload);
+    if(!Object.hasOwn(other.settings.names,profile))throw Error(messages.MK_PROFILE);
+    const base=merge({...other,linked:true},other);
+    const next=mergeForProfile(base,book,profile,role==='owner');
+    const parts=await sealChanges(keys,next,legacy?null:base);
+    if(!Object.keys(parts).length)return {book:next,revision:remote.revision};
+    const revision=await io.write(remote.revision,parts);
+    if(revision===remote.revision+1)return {book:next,revision};
     dirty=true;
   }
   throw Error('Istovremena izmena na drugom uređaju. Pokušaću ponovo.');
 }
-export const api=s=>({read:after=>readRemote(s,after),write:(v,p)=>pushRemote(s,v,p)});
+export const api=s=>({actor:s,read:after=>readRemote(s,after),write:(v,p)=>pushRemote(s,v,p)});

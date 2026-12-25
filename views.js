@@ -1,5 +1,5 @@
 import {active,types,allCategories,months,monthName,esc,scope,totals,breakdown,series,shift,number,colors,sum,norm,monthKey,pad} from './core.js';
-import {state as s,period,nameOf,displayName,catOf,amt,dateLabel,act,btn,ibtn,link,opts,ownerOpts,typeOpts,catOpts,currenciesOpts,avatar,catTile,tile,brand,nav,navTitle,empty,welcomeArt} from './ui.js';
+import {state as s,myProfile,editable,accessHint,period,nameOf,displayName,catOf,amt,dateLabel,act,btn,ibtn,link,opts,ownerOpts,typeOpts,catOpts,currenciesOpts,avatar,catTile,tile,brand,nav,navTitle,empty,welcomeArt} from './ui.js';
 import {icon} from './icons.js';
 import {donut,lineChart} from './charts.js';
 import {configured,invitationsReady} from './sync.js';
@@ -18,7 +18,7 @@ function sidebar(){
       ${s.demo?link('start','Otvori svoju kasu'):link('export','Izvezi kopiju')}
       ${welcomeArt()}
     </div>
-    <div class="account-bar"><button type="button" class="account" ${act('profile')}>${avatar(s.me)}<span><b>${displayName(s.me)}</b><small>${status()}</small></span></button>
+    <div class="account-bar"><button type="button" class="account" ${act('profile')}>${avatar(myProfile()||'both')}<span><b>${myProfile()?displayName(myProfile()):'Odjavljen nalog'}</b><small>${status()}</small></span></button>
       ${s.demo?ibtn('profile','Izaberi moj profil','ChevronsUpDown'):ibtn('lock','Zaključaj kasu','LockKeyhole')}</div>
   </div></aside>`;
 }
@@ -45,6 +45,8 @@ function header(){
     ${btn('new','Novi unos','Plus','primary top-add')}
     ${s.demo?btn('start','Primer','','demo-tag mobile'):ibtn('lock','Zaključaj kasu','LockKeyhole','','icon-btn mobile')}</div>
     </header>${controls?toolbar():''}
+    ${!myProfile()?`<button class="notice" ${act('connect')}>${icon('Eye',18)} Samo za pregled · Prijavi se za izmene ${icon('ChevronRight',16)}</button>`:
+      controls&&s.owner!=='both'&&!editable(s.owner)?`<div class="notice readonly">${icon('Eye',18)}<span>${displayName(s.owner)} · Samo za pregled. Novi unos može biti tvoj ili zajednički.</span></div>`:''}
     ${s.syncBad&&s.page!=='settings'?`<button class="notice warn" ${act('page','settings')}>${icon('CloudOff',18)} ${esc(s.syncText)} ${icon('ChevronRight',16)}</button>`:''}`;
 }
 const metrics=[
@@ -134,22 +136,22 @@ function settings(){
   return `<div class="grid settings-grid">
     <section class="panel"><h2>Moja kasa</h2>
     ${s.demo?actionRow('start','Wallet','Otvori svoju kasu','Ovaj primer je privremen. U njemu nema tvojih podataka.') : ''}
-    ${actionRow('profile','UserRound','Moj profil na ovom uređaju',displayName(s.me))}
+    ${actionRow('profile','UserRound','Moj profil na ovom uređaju',myProfile()?displayName(myProfile()):'Prijavi se za izmene')}
     ${actionRow('preferences','UsersRound','Članovi i valuta',Object.keys(s.book.settings.names).map(displayName).join(', ')+' · '+s.book.settings.currency)}
-    ${!s.demo&&(!s.device||s.device.role==='owner')?actionRow('add-profile','UserRoundPlus','Dodaj profil','Za dodatnog člana ili odvojenu evidenciju.'):''}
+    ${!s.demo&&myProfile()&&(!s.device||s.device.role==='owner')?actionRow('add-profile','UserRoundPlus','Dodaj profil','Za dodatnog člana ili odvojenu evidenciju.'):''}
     ${actionRow('page','Tags','Kategorije','Dodaj svoju kategoriju ili pregledaj unose.','categories')}
     ${!s.demo?actionRow('lock','LockKeyhole','Zaključaj kasu','Automatski se zaključava posle 10 minuta neaktivnosti.') : ''}
     </section>
     <section class="panel"><h2>Podaci i uređaji</h2>
     ${actionRow('connect',s.device?'CloudCheck':'Mail',s.device?'Moj nalog i sinhronizacija':'Prijava imejlom',s.device?esc(s.device.email)+' · '+esc(s.syncText||'Povezano'):(configured?(invitationsReady?'Zatraži kod ili prihvati poziv.':'Zatraži vezu za prijavu vlasnika.'):'Prijava na mreži još nije podešena.'))}
-    ${!s.device||s.device.role==='owner'?actionRow('invite','UserRoundPlus','Pozovi člana',!invitationsReady?'Slanje poziva još nije uključeno.':s.device?'Pošalji poziv na imejl adresu.':'Dostupno vlasniku povezane kase.'):''}
+    ${myProfile()&&(!s.device||s.device.role==='owner')?actionRow('invite','UserRoundPlus','Pozovi člana',!invitationsReady?'Slanje poziva još nije uključeno.':s.device?'Pošalji poziv na imejl adresu.':'Dostupno vlasniku povezane kase.'):''}
     ${s.device?.role==='owner'?actionRow('members','UsersRound','Članovi i pozivi','Pregledaj, ponovi ili povuci poziv i upravljaj pristupom.'):''}
     ${actionRow('import','FileSpreadsheet','Uvezi tabelu','Excel ili CSV · pregled pre upisa')}
     ${actionRow('export','Download','Izvezi rezervnu kopiju','Zaštićena datoteka .pfa')}
     ${actionRow('restore','Upload','Uvezi rezervnu kopiju','Proveri kopiju pre spajanja.')}
     </section>
     <section class="panel help"><h2>Kako radi Mirna kasa</h2>
-    <p>U ličnom pregledu vidiš samo unose odabranog člana. Zajednički pregled prikazuje pojedinačne i zajedničke unose, svaki samo jednom. Svi članovi mogu da vide i menjaju celu kasu. Samo vlasnik upravlja pozivima.</p>
+    <p>U ličnom pregledu vidiš samo unose odabranog člana. Zajednički pregled prikazuje pojedinačne i zajedničke unose, svaki samo jednom. ${accessHint} Samo vlasnik upravlja pozivima.</p>
     <p>Neto stanje je iznos posle troškova, štednje, ulaganja i otplata dugova. Valute se vode zasebno. Promena valute prikaza ne preračunava iznose.</p>
     <p>Lozinka kase ostaje na uređaju dok radiš. Sačuvaj je na sigurnom jer bez nje ne možeš da vratiš kopiju. Pre brisanja podataka pregledača ili promene uređaja izvezi .pfa.</p>
     </section></div>`;

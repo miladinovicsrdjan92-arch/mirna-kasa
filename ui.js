@@ -1,4 +1,4 @@
-import {monthKey,months,number,esc,types,currencies,allCategories,colors} from './core.js';
+import {monthKey,months,number,esc,types,currencies,allCategories,colors,editor,canEdit} from './core.js';
 import {icon} from './icons.js';
 export const state={
   book:null, demo:false, keys:null, device:null, owner:'both',me:'a', currency:'RSD',
@@ -6,6 +6,9 @@ export const state={
   categoryType:'expense', syncText:'',syncBad:false, syncing:false,
 };
 export const period=()=>state.year?state.month.slice(0,4):state.month;
+export const myProfile=()=>editor(state);
+export const editable=owner=>canEdit(myProfile(),owner);
+export const accessHint='Svi članovi vide celu kasu. Svako može da dodaje, menja i briše samo svoje i zajedničke stavke.';
 export const nameOf=id=>id==='both'?'Zajednički':state.book.settings.names[id];
 export const displayName=id=>esc(nameOf(id));
 export const catOf=id=>allCategories(state.book).find(c=>c.id===id)||{name:'Ostalo',icon:'Tag'};

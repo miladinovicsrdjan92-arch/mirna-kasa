@@ -79,7 +79,8 @@ export function put(list, obj){
   return updated;
 }
 export function remove(list,id){
-  if(list.some(x=>x.id===id)) put(list,{id,deleted:true});
+  const item=list.find(x=>x.id===id);
+  if(item) put(list,{id,owner:item.owner,deleted:true});
 }
 export const planKey = p => [p.month,p.currency,p.owner,p.category].join(':');
 export function savePlan(db,p){
@@ -99,6 +100,69 @@ export function merge(a,b){
     out[table]=[...map.values()].sort((x,y)=>x.id<y.id?-1:x.id>y.id?1:0);
   }
   return out;
+}
+// A view filter is never an identity. A linked copy without a signed-in
+// account is read-only, including after sign-out and backup recovery.
+export function editor({book,device,me}){
+  const profile=device?device.profile:book?.linked?null:me;
+  return profile&&Object.hasOwn(book.settings.names,profile)?profile:null;
+}
+export const canEdit=(profile,owner)=>!!profile&&profile!=='both'&&(owner==='both'||profile===owner);
+export function requireEdit(profile,owner){
+  if(!profile)throw Error('Za izmene se prijavi svojim imejlom.');
+  if(!canEdit(profile,owner))throw Error('Možeš da menjaš samo svoje i zajedničke stavke.');
+}
+export const itemOwner=x=>x.owner??(x.deleted&&/^\d{4}-\d\d:[A-Z]{3}:/.test(x.id)?x.id.split(':')[2]:null);
+const identical=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// Guard the complete mutation, including deleted records and edits that
+// move a plan to a new composite key. Never trust a submitted owner field.
+export function checkChanges(before,after,profile,canAddProfile=false){
+  requireEdit(profile,'both');
+  if(before.id!==after.id||before.v!==after.v||before.linked!==after.linked)throw Error('Proveri kasu.');
+  const names=after.settings.names,old=before.settings.names;
+  for(const key of new Set([...Object.keys(names),...Object.keys(old)])){
+    if(!Object.hasOwn(names,key)||(!Object.hasOwn(old,key)&&!canAddProfile))throw Error('Samo vlasnik može da dodaje profile.');
+    if(old[key]!==names[key]&&Object.hasOwn(old,key))requireEdit(profile,key);
+  }
+  for(const table of ['entries','plans','categories']){
+    const rows=new Map(after[table].map(x=>[x.id,x]));
+    for(const prev of before[table]){
+      const next=rows.get(prev.id);
+      rows.delete(prev.id);
+      if(!next)throw Error('Stavka ne može da nestane iz evidencije.');
+      if(identical(prev,next))continue;
+      if(table==='categories')throw Error('Postojeća kategorija se ne može zameniti.');
+      requireEdit(profile,itemOwner(prev));
+      requireEdit(profile,itemOwner(next));
+    }
+    for(const x of rows.values())if(table!=='categories')requireEdit(profile,itemOwner(x));
+  }
+  return checkBook(after);
+}
+// The first argument is authoritative. An old offline copy must not
+// resurrect, reassign or delete someone else's records, even with newer revs.
+export function mergeForProfile(base,incoming,profile,canAddProfile=false){
+  requireEdit(profile,'both');
+  const next=merge(base,incoming);
+  const names=next.settings.names;
+  for(const id of Object.keys(names)){
+    if(!Object.hasOwn(base.settings.names,id)){
+      if(!canAddProfile)delete names[id];
+    }else if(id!==profile)names[id]=base.settings.names[id];
+  }
+  const sameSettings=next.settings.currency===base.settings.currency&&
+    Object.keys(names).every(id=>names[id]===base.settings.names[id]);
+  if(sameSettings)next.settings.rev=base.settings.rev;
+  for(const table of ['entries','plans','categories']){
+    const old=new Map(base[table].map(x=>[x.id,x]));
+    next[table]=next[table].map(x=>{
+      const prev=old.get(x.id);
+      if(table==='categories')return prev||x;
+      if((prev&&!canEdit(profile,itemOwner(prev)))||!canEdit(profile,itemOwner(x)))return prev;
+      return x;
+    }).filter(Boolean);
+  }
+  return checkChanges(base,next,profile,canAddProfile);
 }
 export function checkBook(db){
   const id=x=>typeof x==='string' && /^[\w:-]{1,170}$/.test(x);

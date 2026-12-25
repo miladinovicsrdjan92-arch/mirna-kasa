@@ -1,4 +1,4 @@
-import {checkBook,merge} from './core.js';
+import {checkBook,merge,mergeForProfile,itemOwner,checkChanges} from './core.js';
 
 const format='mirna-kasa.pfa/1';
 const encoder=new TextEncoder(), decoder=new TextDecoder();
@@ -42,6 +42,66 @@ export async function openBook(password,envelope){
   return {keys,book:checkBook(await unseal(keys,envelope))};
 }
 
+// Keep .pfa and local encryption unchanged. Online each item has its own
+// envelope. An opaque key hides dates and categories in plan/import IDs.
+const networkFormat='mirna-kasa.sync/2';
+const tables={e:'entries',p:'plans',c:'categories'};
+async function recordKey(bookId,kind,id){
+  const digest=await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify([bookId,kind,id])));
+  return kind+'_'+Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+}
+const purpose=(key,owner)=>networkFormat+':'+key+':'+owner;
+export async function sealChanges(keys,book,base=null){
+  const parts={};
+  async function add(key,owner,value){
+    const {iv,data}=await seal(keys,value,purpose(key,owner));
+    parts[key]={owner,iv,data};
+  }
+  const jobs=[];
+  if(!base)jobs.push(add('root','both',{id:book.id,v:book.v}));
+  const {currency,rev,names}=book.settings;
+  if(!base||base.settings.currency!==currency||base.settings.rev!==rev)jobs.push(add('prefs','both',{currency,rev}));
+  for(const [id,name] of Object.entries(names)){
+    if(base?.settings.names[id]!==name)jobs.push(add('n_'+id,id,name));
+  }
+  for(const [kind,table] of Object.entries(tables)){
+    const old=new Map(base?.[table].map(x=>[x.id,x]));
+    for(const row of book[table]){
+      if(JSON.stringify(old.get(row.id))===JSON.stringify(row))continue;
+      const owner=kind==='c'?'both':itemOwner(row)||'both';
+      jobs.push(recordKey(book.id,kind,row.id).then(key=>add(key,owner,row)));
+    }
+  }
+  await Promise.all(jobs);
+  return parts;
+}
+export async function remoteBook(keys,payload){
+  if(payload?.format!==networkFormat)return checkBook(await unseal(keys,payload));
+  const {salt,parts}=payload;
+  const invalid=()=>{throw Error('Provera pripadnosti stavke nije uspela. Kasa nije prepisana.')};
+  const get=async key=>{
+    const {iv,data,owner}=parts[key]||{};
+    return unseal(keys,{iv,data,salt,format},purpose(key,owner));
+  };
+  const {v,id}=await get('root'),{currency,rev}=await get('prefs');
+  const book={v,id,linked:true,settings:{id:'settings',currency,rev,names:{}},entries:[],plans:[],categories:[]};
+  await Promise.all(Object.entries(parts).map(async ([key,part])=>{
+    if(key==='root'||key==='prefs'){if(part.owner!=='both')invalid();return}
+    const value=await get(key);
+    if(key.startsWith('n_')){
+      if(!/^(a|b|p[0-9a-f]{32})$/.test(part.owner)||key!=='n_'+part.owner)invalid();
+      book.settings.names[part.owner]=value;
+      return;
+    }
+    const kind=key[0];
+    if(!Object.hasOwn(tables,kind)||key!==await recordKey(id,kind,value.id))invalid();
+    if(part.owner!==(kind==='c'?'both':itemOwner(value)||'both'))invalid();
+    book[tables[kind]].push(value);
+  }));
+  // Parallel decryption is unordered. Canonical order also avoids sync loops.
+  return checkBook(merge(book,book));
+}
+
 export const STORAGE='mirna-kasa-v1';
 export function readLocal(){
   let raw;
@@ -55,12 +115,32 @@ export async function localSession(keys){
 }
 // Serialize browser tabs as well as clicks. Save a single atomic record; a quota
 // failure must leave the previous ciphertext and the caller's state untouched.
-export async function writeLocal(keys,book,{create=false,device=undefined}={}){
+export async function writeLocal(keys,book,{create=false,device=undefined,source=null,actor=null}={}){
   const job=async()=>{
     const prev=readLocal();
     if(create&&prev)throw Error('Na uređaju već postoji kasa. Otključaj je pre nastavka.');
     if(!create&&!prev)throw Error('Lokalna kasa nije dostupna. Osveži stranicu.');
-    const combined=prev?merge(book,checkBook(await unseal(keys,prev.vault))):book;
+    const prior=prev&&checkBook(await unseal(keys,prev.vault));
+    const current=prev?.device?await unseal(keys,prev.device,'device'):null;
+    if(current&&prior)prior.linked=true;
+    if(current&&!actor&&!source&&device===undefined)throw Error('Nalog se promenio. Ponovo otključaj kasu.');
+    if(actor&&(current?.user!==actor.user||current?.profile!==actor.profile||current?.owner!==actor.owner)){
+      throw Error('Nalog se promenio. Ponovo otključaj kasu.');
+    }
+    if(device&&current&&(current.user!==device.user||current.owner!==device.owner||current.profile!==device.profile)){
+      throw Error('Na uređaju je prijavljen drugi profil. Prvo se odjavi.');
+    }
+    let combined=book;
+    if(prior){
+      // For a server result, the server is authoritative for other members.
+      // For an ordinary tab write, recheck against what is actually on disk.
+      if(source)combined=mergeForProfile(book,prior,source.profile,source.role==='owner');
+      else if(actor){
+        combined=merge(prior,book);
+        checkChanges(prior,combined,actor.profile,actor.role==='owner');
+      }else combined=merge(book,prior);
+    }
+    if(device||current||prior?.linked)combined={...combined,linked:true};
     checkBook(combined);
     const vault=await seal(keys,combined);
     const local=device===undefined?(prev?.device??null):device?await seal(keys,device,'device'):null;

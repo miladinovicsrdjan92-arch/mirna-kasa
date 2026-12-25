@@ -1,5 +1,5 @@
 import {icon} from './icons.js';
-import {state as s,displayName,period,catOf,amt,dateLabel,act,btn,ibtn,link,opts,ownerOpts,typeOpts,catOpts,currenciesOpts,avatar,catTile,tile,brand,nav,navTitle,empty,welcomeArt} from './ui.js';
+import {state as s,myProfile,editable,accessHint,displayName,period,catOf,amt,dateLabel,act,btn,ibtn,link,opts,typeOpts,catOpts,currenciesOpts,avatar,catTile,tile,brand,nav,navTitle,empty,welcomeArt} from './ui.js';
 import {today,monthKey,monthName,months,pad,esc,types,inputAmount,number,active,totals,breakdown,sum} from './core.js';
 import {actionRow,current,progress} from './views.js';
 import {configured,invitationsReady} from './sync.js';
@@ -41,15 +41,17 @@ export function createFields(names=['','']){
 }
 export function preferences(){
   const data=s.book.settings;
-  form('Članovi i valuta','preferences',nameFields([data.names.a,data.names.b],data.currency)+
-  Object.entries(data.names).slice(2).map(([id,name],i)=>field('Član '+(i+3),input(id,name,'required maxlength="40"'))).join('')+
-  notice('Promena imena važi i za ranije unose tog profila. Valuta menja početni prikaz bez preračunavanja iznosa.'),'Sačuvaj');
+  form('Članovi i valuta','preferences',Object.entries(data.names).map(([id,name])=>
+    field(editable(id)?'Moje ime':'Član · samo za pregled',input(id,name,editable(id)?'required maxlength="40"':'readonly'))).join('')+
+    field('Podrazumevana valuta',`<select name="currency">${currenciesOpts(data.currency)}</select>`)+
+    notice('Promena tvog imena važi za sve tvoje unose. Valuta menja početni prikaz za sve članove.'),'Sačuvaj');
 }
 export function chooseProfile(view){
   const id=view?s.owner:s.me;
-  if(!view&&s.device?.profile)return modal('Moj profil',`<p>${displayName(s.me)} · ${esc(s.device.email)}</p>${notice('Tvoj nalog je povezan sa ovim profilom. U pregledu možeš izabrati bilo kog člana ili celu kasu.')}${actionRow('view','UsersRound','Izaberi pregled','Lični ili zajednički')}${actionRow('connect','Mail','Moj nalog','Prijava i sinhronizacija')}`);
-  const list=[...(view?['both']:[]),...Object.keys(s.book.settings.names)].map(x=>`<button type="button" class="list-action" ${act(view?'select-view':'select-me',x)}>${avatar(x)}<span><b>${displayName(x)}</b><small>${x==='both'?'Svi članovi i zajednički unosi':x===s.me?'Moj profil':'Lični profil'}</small></span>${x===id?icon('Check'):''}</button>`).join('');
-  modal(view?'Izaberi pregled':'Ko koristi ovaj uređaj?',list+`<p class="hint">${view?'Promena pregleda ne menja tvoj profil.':'Nove transakcije će se podrazumevano voditi na izabrani profil. Svi članovi vide sve unose.'}</p>${view?link('profile',s.device?'Moj profil':'Promeni moj profil'):link('preferences','Uredi imena')}`);
+  if(!view&&!myProfile())return signIn();
+  if(!view&&s.device)return modal('Moj profil',`<p>${displayName(myProfile())} · ${esc(s.device.email)}</p>${notice(accessHint)}${actionRow('view','UsersRound','Izaberi pregled','Lični ili zajednički')}${actionRow('connect','Mail','Moj nalog','Prijava i sinhronizacija')}`);
+  const list=[...(view?['both']:[]),...Object.keys(s.book.settings.names)].map(x=>`<button type="button" class="list-action" ${act(view?'select-view':'select-me',x)}>${avatar(x)}<span><b>${displayName(x)}</b><small>${x==='both'?'Svi članovi i zajednički unosi':x===myProfile()?'Moj profil':view?'Samo za pregled':'Lični profil'}</small></span>${x===id?icon('Check'):''}</button>`).join('');
+  modal(view?'Izaberi pregled':'Ko koristi ovaj uređaj?',list+`<p class="hint">${view?'Promena pregleda ne menja tvoj profil.':accessHint}</p>${view?link('profile',s.device||s.book.linked?'Moj profil':'Promeni moj profil'):link('preferences','Uredi moje ime')}`);
 }
 export function chooseDate(y=Number(s.month.slice(0,4))){
   modal('Izaberi period',`<div class="year-line">${ibtn('year','Prethodna godina','ChevronLeft',y-1)}<b>${y}.</b>${ibtn('year','Sledeća godina','ChevronRight',y+1)}</div>
@@ -58,7 +60,10 @@ export function chooseDate(y=Number(s.month.slice(0,4))){
 }
 const moneyField=x=>field('Iznos',input('amount',inputAmount(x?.amount),'required inputmode="decimal" maxlength="18" placeholder="0,00"'));
 const curField=x=>field('Valuta',`<select name="currency">${currenciesOpts(x?.currency||s.currency)}</select>`);
-const member=x=>field('Čiji je unos',`<select name="owner">${ownerOpts(x?.owner||(s.owner==='both'?s.me:s.owner))}</select>`);
+const member=x=>{
+  const me=myProfile(),current=editable(x?.owner)?x.owner:me;
+  return field('Čiji je unos',`<select required name="owner">${opts([[me,s.book.settings.names[me]],['both','Zajednički']],current)}</select>`);
+};
 function categoryInput(type,selected){
   return `<div class="category-field">${field('Kategorija',`<select required name="category">${catOpts(type,selected)}</select>`)}${ibtn('custom','Nova kategorija','Plus')}</div>
     <div id="custom" hidden>${field('Naziv nove kategorije',input('customName','','maxlength="70" placeholder="Upiši naziv"'))}</div>`;
@@ -83,7 +88,8 @@ export function detail(x){
    <strong class="${x.type==='income'?'positive':''}">${x.type==='income'?'+':'−'}${s.hide?'••••':number(x.amount)} ${x.currency}</strong></div>
   <dl>${[['Vrsta',types[x.type]],['Kategorija',esc(catOf(x.category).name)],['Profil',displayName(x.owner)],[x.monthly?'Mesec':'Datum',x.monthly?monthName(x.date):dateLabel(x.date)]].map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
   <p class="description">${esc(x.note||'Bez opisa')}</p>
-  <div class="form-actions">${btn('delete','Obriši','Trash2','danger-text',x.id)}${btn('edit','Izmeni','Pencil','primary',x.id)}</div>`);
+  ${editable(x.owner)?`<div class="form-actions">${btn('delete','Obriši','Trash2','danger-text',x.id)}${btn('edit','Izmeni','Pencil','primary',x.id)}</div>`:
+    `<div class="notice readonly">${icon('Eye',18)}<span><b>Samo za pregled</b><br>${myProfile()?'Ovu stavku može da menja samo član kome pripada.':'Za izmene se prijavi svojim imejlom.'}</span></div>`}`);
 }
 export function planForm(p,category){
   form(p?'Izmeni plan':'Novi plan troškova','plan',`
@@ -98,8 +104,9 @@ export function planForm(p,category){
 export function planDetail(id){
   const {rows,plans}=current(),list=plans.filter(p=>p.category===id).sort((a,b)=>a.month.localeCompare(b.month)),spent=sum(rows.filter(x=>x.category===id));
   modal(esc(catOf(id).name),`<p>Potrošeno ${amt(spent,true)} od planiranih ${amt(sum(list),true)}</p>${progress(spent,sum(list))}
-    <p class="hint">Izaberi iznos za izmenu plana.</p>
-    ${list.map(p=>actionRow('edit-plan','CalendarDays',monthName(p.month)+' · '+displayName(p.owner),amt(p.amount,true),p.id)).join('')}
+    ${list.some(p=>editable(p.owner))?'<p class="hint">Izaberi svoj ili zajednički plan za izmenu.</p>':''}
+    ${list.map(p=>editable(p.owner)?actionRow('edit-plan','CalendarDays',monthName(p.month)+' · '+displayName(p.owner),amt(p.amount,true),p.id):
+      `<div class="list-action readonly">${tile('Eye','#657386')}<span><b>${monthName(p.month)} · ${displayName(p.owner)}</b><small>${amt(p.amount,true)} · Samo za pregled</small></span></div>`).join('')}
     <div class="form-actions">${btn('drill','Transakcije','','secondary',id)}${btn('plan','Dodaj plan','Plus','primary',id)}</div>`);
 }
 export function metricDetails(id){
@@ -109,7 +116,7 @@ export function metricDetails(id){
     ${[['Prihodi',d.income],['Troškovi',-d.expense],['Štednja',-d.saving],['Ulaganja',-d.investment],['Otplata duga',-d.debt],['Neto stanje',d.net]].map(([label,n])=>`<div><dt>${label}</dt><dd>${amt(n,true)}</dd></div>`).join('')}</dl>${link('page','Detaljan izveštaj','reports')}`);
 }
 export function importForm(){
-  form('Uvoz tabele','import',`<p>Podaci se obrađuju na ovom uređaju. Pre čuvanja videćeš pregled i moguća ponavljanja.</p>
+  form('Uvoz tabele','import',`<p>Podaci se obrađuju na ovom uređaju. Pre čuvanja videćeš pregled i moguća ponavljanja.${s.demo?'':' Uvoze se samo tvoje i zajedničke stavke.'}</p>
     ${field('Tabela',input('file','','type="file" required accept=".xlsx,.csv,.tsv"'))}
     ${field('Godina za mesečne listove',input('year',new Date().getFullYear(),'type="number" min="1900" max="2199" required'))}
     ${notice('Za mesečne Excel listove uzimam iznos iz Actual, a kada je prazan, Budget računam kao ostvareni zajednički trošak. Zbirni redovi se preskaču.')}
@@ -121,6 +128,7 @@ export function importPreview(data,report,reverse){
   const groups=[...new Set(ready.map(x=>x.currency))];
   const names=data.names;
   const preview=`<div class="notice"><b>Broj novih stavki · ${ready.length}</b> · Preskočeno ${skip.length} · Preklapanja ${conflicts.length}</div>
+    ${report.restricted?.length?`<p class="hint">Stavke drugog člana neće biti uvezene · ${report.restricted.length}</p>`:''}
     ${groups.map(c=>{const t=totals(ready.filter(r=>r.currency===c));return `<dl>${[['Prihodi',t.income],['Troškovi',t.expense],['Štednja i ulaganja',t.saved],['Otplata duga',t.debt],['Neto stanje',t.net]].map(([label,n])=>`<div><dt>${label}</dt><dd>${number(n)} ${c}</dd></div>`).join('')}</dl>`}).join('')}
     ${data.warnings.map(w=>`<p class="hint">${esc(w)}</p>`).join('')}
     ${conflicts.length?`<p class="notice warn">Iznosi koji se preklapaju sa starim unosom neće biti upisani.</p>`:''}
@@ -175,7 +183,7 @@ export function verifyForm(email='',fromInvite=false){
 const formatDate=value=>new Date(value).toLocaleDateString('sr-Latn',{day:'2-digit',month:'2-digit',year:'numeric'});
 export function acceptForm(session){
   form('Prihvati poziv','accept-invite',`<p>Poziv za <b>${esc(session.email)}</b> važi do ${formatDate(session.deadline)}</p>
-    ${notice('Članovi dele sve unose i mogu da ih menjaju. Za otključavanje će ti trebati lozinka kase. Zatraži je od vlasnika uživo.')}
+    ${notice(accessHint+' Za otključavanje će ti trebati lozinka kase. Zatraži je od vlasnika uživo.')}
     <p class="hint">Prihvati samo ako očekuješ ovaj poziv.</p>`,'Prihvati poziv');
 }
 export function firstConnection(session){
@@ -190,7 +198,7 @@ export function extraProfile(thenInvite=false){
 }
 export function invitationSetup(){
   if(configured&&!invitationsReady)return modal('Pozovi člana',`<p>Trenutno je dostupna prijava vlasnika. Za poruke članu porodice treba povezati zaseban servis za slanje imejlova.</p>
-    ${notice('Možeš već sada da vodiš evidenciju po profilima. Dodavanje profila neće poslati poziv.')}
+    ${notice('Već možeš da unosiš svoje i zajedničke stavke. Dodavanje profila neće poslati poziv.')}
     <div class="form-actions">${btn('close','U redu')}${s.book&&!s.demo?btn('add-profile','Dodaj profil','Plus','primary'):''}</div>`);
   modal('Pozovi člana',`<p>Vlasnik može da pozove člana na njegov imejl. Poziv važi sedam dana i daje pristup svim unosima u kasi.</p>
     ${notice(configured?'Prvo se prijavi kao vlasnik i poveži kasu.':'Za slanje poziva potrebno je uključiti prijavu imejlom i povezati servis za slanje poruka.')}
@@ -210,7 +218,7 @@ export function inviteForm(list,selected){
   form('Pozovi člana','invite',`${address('','Imejl novog člana',false)}
     ${field('Profil u kasi',`<select name="profile" required>${opts(free,selected)}</select>`)}
     ${link('add-profile','Dodaj novi profil','invite')}
-    ${notice('Poziv važi sedam dana. Član će moći da vidi i menja celu evidenciju. Lozinka kase se ne šalje imejlom.')}
+    ${notice('Poziv važi sedam dana. '+accessHint+' Lozinka kase se ne šalje imejlom.')}
     ${link('members','Članovi i pozivi')}`,'Pošalji poziv');
 }
 export function manageMember(m){

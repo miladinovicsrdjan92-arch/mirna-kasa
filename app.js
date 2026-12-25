@@ -1,6 +1,6 @@
-import {state as s,period,displayName,act,btn,link,nav,amt,brand,catOpts,typeOpts,opts,empty} from './ui.js';
-import {active,allCategories,addProfile,esc,months,monthKey,shift,types,pad,today,validDate,parseAmount,checkBook,newBook,merge,put,remove,savePlan,planKey,rev,breakdown,norm} from './core.js';
-import {readLocal,writeLocal,localSession,makeKey,openBook,unseal,STORAGE} from './vault.js';
+import {state as s,myProfile,displayName,btn,nav,amt,brand,catOpts,typeOpts,opts} from './ui.js';
+import {active,allCategories,addProfile,esc,monthKey,shift,today,validDate,parseAmount,checkBook,newBook,put,remove,savePlan,planKey,rev,breakdown,norm,requireEdit,checkChanges,mergeForProfile} from './core.js';
+import {readLocal,writeLocal,localSession,makeKey,openBook,remoteBook,unseal,STORAGE} from './vault.js';
 import {example} from './demo.js';
 import {pageView,rowsList,current,filteredRows,actionRow} from './views.js';
 import * as ui from './forms.js';
@@ -56,6 +56,7 @@ function latest(book){
 }
 function activate(book,keys,device,me,history=false){
   sessionVersion++;lastTouch=Date.now();lastRevision=0;pending=true;
+  if(device)book.linked=true;
   const recent=latest(book),month=monthKey(new Date());
   Object.assign(s,{book,keys,demo:false,device,owner:'both',syncText:'',syncBad:false,syncing:false,currency:book.settings.currency,month:recent&&history?recent:month,year:!!history});
   if(!me)try{me=localStorage.getItem(profileKey())}catch{}
@@ -66,8 +67,11 @@ function activate(book,keys,device,me,history=false){
 }
 async function change(mutator){
   const book=structuredClone(s.book),version=sessionVersion;
-  mutator(book); checkBook(book);
-  const result=s.demo?book:await writeLocal(s.keys,book);
+  const profile=myProfile();
+  requireEdit(profile,'both');
+  mutator(book);
+  checkChanges(s.book,book,profile,!s.device||s.device.role==='owner');
+  const result=s.demo?book:await writeLocal(s.keys,book,{actor:s.device});
   if(version!==sessionVersion)return false;
   s.book=result;pending=true;
   if(s.device)setTimeout(sync,100);
@@ -88,11 +92,12 @@ async function sync(force=false){
   const run=async()=>{
     if(version!==sessionVersion)return;
     const before=await localSession(keys);
-    if(!before){s.device=null;return}
+    if(version!==sessionVersion)return;
+    if(!before||before.user!==s.device.user||before.profile!==s.device.profile||before.owner!==s.device.owner)return lock();
     const device=await refresh(before);
     if(version!==sessionVersion)return;
     if(device!==before){
-      const next=await writeLocal(keys,s.book,{device});
+      const next=await writeLocal(keys,s.book,{device,actor:before});
       if(version!==sessionVersion)return;
       s.book=next;
     }
@@ -103,8 +108,8 @@ async function sync(force=false){
     if(version!==sessionVersion)return;
     const same=snapshot===s.book;
     const changed=JSON.stringify(result.book)!==JSON.stringify(snapshot);
-    if(changed){
-      const stored=await writeLocal(keys,merge(s.book,result.book));
+    if(changed||!lastRevision){
+      const stored=await writeLocal(keys,result.book,{source:device,actor:device});
       if(version!==sessionVersion)return;
       s.book=stored;
     }
@@ -136,9 +141,14 @@ function find(id,table='entries'){
   return found;
 }
 async function command(action,id,button){
+  if(['new','plan','preferences','category','add-profile','restore','import','invite'].includes(action)&&s.book&&!myProfile())return ui.signIn();
+  if(['edit','delete','edit-plan','delete-plan'].includes(action)){
+    const row=find(id,action.endsWith('-plan')?'plans':'entries');
+    requireEdit(myProfile(),row.owner);
+  }
   switch(action){
     case 'page':if(nav.some(([k])=>k===id))return navigate(id);return;
-    case 'more':return modal('Još opcija',nav.slice(3).map(([id,label,ic])=>actionRow('page',ic,label,'',id)).join('')+actionRow('profile','UserRound','Moj profil',displayName(s.me))+(s.demo?actionRow('start','Wallet','Otvori svoju kasu','Iz primera u ličnu evidenciju.'):actionRow('lock','LockKeyhole','Zaključaj kasu','')));
+    case 'more':return modal('Još opcija',nav.slice(3).map(([id,label,ic])=>actionRow('page',ic,label,'',id)).join('')+actionRow('profile','UserRound','Moj profil',myProfile()?displayName(myProfile()):'Prijavi se za izmene')+(s.demo?actionRow('start','Wallet','Otvori svoju kasu','Iz primera u ličnu evidenciju.'):actionRow('lock','LockKeyhole','Zaključaj kasu','')));
     case 'new':return ui.entryForm();
     case 'edit':return ui.entryForm(find(id));
     case 'detail':return ui.detail(find(id));
@@ -159,7 +169,7 @@ async function command(action,id,button){
     case 'mode':s.year=id==='y';break;
     case 'view':return ui.chooseProfile(true);
     case 'profile':return ui.chooseProfile(false);
-    case 'select-me':if(s.device?.profile)return;close();remember(id);if(s.owner!=='both')s.owner=id;resetFilters();break;
+    case 'select-me':if(s.device||s.book.linked||!Object.hasOwn(s.book.settings.names,id))return;close();remember(id);if(s.owner!=='both')s.owner=id;resetFilters();break;
     case 'select-view':close();s.owner=id;resetFilters();break;
     case 'hide':s.hide=!s.hide;break;
     case 'start':return ui.start();
@@ -205,7 +215,7 @@ async function command(action,id,button){
       return form('Pošalji novi poziv?','invite',input('profile',m.profile,'type="hidden"')+input('email',m.email,'type="hidden"')+
         `<p>${esc(m.email)} · ${displayName(m.profile)}</p><p class="hint">Prethodni poziv će biti zamenjen. Novi važi sedam dana.</p>`,'Pošalji poziv');
     }
-    case 'disconnect':return form('Odjavi se?','disconnect','<p>Na ovom uređaju ostaje šifrovana lokalna kopija. Promene se više neće slati drugim uređajima.</p>','Odjavi se');
+    case 'disconnect':return form('Odjavi se?','disconnect','<p>Na ovom uređaju ostaje šifrovana kopija samo za pregled. Za izmene će biti potrebna ponovna prijava imejlom.</p>','Odjavi se');
     default:return;
   }
   render();
@@ -229,7 +239,7 @@ function stale(x,f){
 }
 function mapImport(reverse){
   const data=remap(staged,reverse),book=s.demo?newBook(...data.names):s.book;
-  ui.importPreview(data,inspectImport(book,data.rows),reverse);
+  ui.importPreview(data,inspectImport(book,data.rows,s.demo?undefined:myProfile()),reverse);
 }
 async function create(f,rows){
   checkNames(f);
@@ -299,7 +309,7 @@ async function linkAccount(session,version,mayCreate=false){
   const result=await reconcile({io:api(session),keys,book:s.book,mayCreate});
   if(version!==sessionVersion)return;
   if(!Object.hasOwn(result.book.settings.names,session.profile))throw Error('Profil nije pronađen. Zamoli vlasnika da proveri poziv.');
-  const resultBook=await writeLocal(keys,merge(s.book,result.book),{device:session});
+  const resultBook=await writeLocal(keys,result.book,{device:session,source:session,actor:s.device});
   if(version!==sessionVersion)return;
   s.device=session;s.book=resultBook;lastRevision=result.revision;s.syncBad=false;s.syncText='Nalog je povezan.';
   remember(session.profile);
@@ -341,6 +351,8 @@ async function submitForm(target){
       const ok=await change(b=>{
         const old=f.id?b.entries.find(x=>x.id===f.id):null;
         if(f.id)stale(old,f);
+        if(old)requireEdit(myProfile(),old.owner);
+        requireEdit(myProfile(),f.owner);
         const category=pickCategory(b,f,f.type);
         put(b.entries,{...old,id:f.id,amount,title:f.title,type:f.type,note:f.note,category,date:f.date,monthly:!!(old?.monthly&&old.date===f.date),owner:f.owner,currency:f.currency});
       });
@@ -351,15 +363,24 @@ async function submitForm(target){
       return;
     }
     case 'delete':
-      if(await change(b=>{stale(b[f.table].find(x=>x.id===f.id),f);remove(b[f.table],f.id)}))saved('Stavka je obrisana.');
+      if(!['entries','plans'].includes(f.table))throw Error('Nepoznata vrsta stavke.');
+      if(await change(b=>{
+        const old=b[f.table].find(x=>x.id===f.id);
+        stale(old,f);requireEdit(myProfile(),old.owner);
+        remove(b[f.table],f.id);
+      }))saved('Stavka je obrisana.');
       return;
     case 'category':
       if(await change(b=>pickCategory(b,f,f.type)))saved('Kategorija je dodata.',{categoryType:f.type});return;
     case 'plan':{
       const amount=requireAmount(f);
       const ok=await change(b=>{
+        requireEdit(myProfile(),f.owner);
         const category=pickCategory(b,f,'expense');
-        if(f.id){stale(b.plans.find(p=>p.id===f.id),f);remove(b.plans,f.id)}
+        if(f.id){
+          const old=b.plans.find(p=>p.id===f.id);
+          stale(old,f);requireEdit(myProfile(),old.owner);remove(b.plans,f.id);
+        }
         for(let j=0;j<Number(f.count||1);j++){
           const p={amount,category,month:shift(f.month,j),currency:f.currency,owner:f.owner};
           if(active(b.plans).some(x=>x.id===planKey(p)))throw Error('Plan za taj mesec, profil i kategoriju već postoji. Otvori ga da izmeniš iznos.');
@@ -385,7 +406,10 @@ async function submitForm(target){
       const data=remap(staged,f.reverse==='yes');
       if(s.demo)return create(f,data.rows);
       let count=0;
-      if(await change(b=>{count=applyImport(b,data.rows).ready.length})){
+      if(await change(b=>{
+        count=applyImport(b,data.rows,myProfile()).ready.length;
+        if(!count)throw Error('Nema novih stavki za tvoj ili zajednički profil.');
+      })){
         navigate('home',{owner:'both',currency:data.rows[0].currency,month:data.year+'-01',year:true});
         notify('Uvezeno novih stavki · '+count);
       }
@@ -400,7 +424,7 @@ async function submitForm(target){
       restored=result;
       const b=result.book;
       form('Potvrdi uvoz kopije','apply-copy',`<p>${Object.values(b.settings.names).map(esc).join(', ')} · Broj transakcija u kopiji je ${active(b.entries).length}.</p>
-      ${s.demo?field('Moj profil',`<select name="me">${opts(Object.entries(b.settings.names),'a')}</select>`):'<p>Biće spojeni zapisi iste kase. Novije izmene i brisanja imaju prednost.</p>'}`,'Uvezi kopiju');
+      ${s.demo?(b.linked?'<p>Povezana kasa će se otvoriti samo za pregled dok se ne prijaviš.</p>':field('Moj profil',`<select name="me">${opts(Object.entries(b.settings.names),'a')}</select>`)):'<p>Uvoze se samo tvoje i zajedničke izmene. Tuđe stavke ostaju nepromenjene.</p>'}`,'Uvezi kopiju');
       return;
     }
     case 'apply-copy':{
@@ -410,7 +434,7 @@ async function submitForm(target){
         activate(await writeLocal(keys,book,{create:true}),keys,null,f.me,true);
         if(owner?.role==='owner'&&!owner.profile)return continueLogin(owner,sessionVersion);
       }
-      else if(await change(b=>Object.assign(b,merge(b,book))))saved('Kopija je spojena sa ovom kasom.');
+      else if(await change(b=>Object.assign(b,mergeForProfile(b,book,myProfile(),!s.device||s.device.role==='owner'))))saved('Tvoje i zajedničke izmene su spojene.');
       return;
     }
     case 'sign-in':
@@ -442,12 +466,13 @@ async function submitForm(target){
       return linkAccount({...pendingLogin.session,profile:f.me},version,true);
     case 'remote-unlock':{
       const {session,remote}=pendingLogin;
-      const {book,keys}=await openBook(f.password,remote.payload);
+      const keys=await makeKey(f.password,remote.payload.salt);
+      const book=await remoteBook(keys,remote.payload);
       if(!Object.hasOwn(book.settings.names,session.profile))throw Error('Profil nije pronađen. Zamoli vlasnika da proveri poziv.');
       const local=readLocal();
       if(local)checkAccount(await localSession(keys),session);
       if(version!==sessionVersion)return;
-      const combined=await writeLocal(keys,book,{create:!local,device:session});
+      const combined=await writeLocal(keys,book,{create:!local,device:session,source:session});
       if(version===sessionVersion)activate(combined,keys,session,session.profile,true);
       return;
     }
@@ -472,7 +497,7 @@ async function submitForm(target){
     case 'disconnect':{
       if(s.syncing)throw Error('Sačekaj da se završi usklađivanje.');
       const currentSession=s.device;
-      await writeLocal(s.keys,s.book,{device:null});
+      await writeLocal(s.keys,s.book,{device:null,actor:currentSession});
       if(version===sessionVersion){
         lock();
         notify('Uređaj je odjavljen. Kasa ostaje zaključana.');
@@ -563,8 +588,8 @@ window.addEventListener('storage',async e=>{
   try{
     const local=readLocal(),book=checkBook(await unseal(s.keys,local.vault)),device=await localSession(s.keys);
     if(version!==sessionVersion)return;
-    if(device?.user!==s.device?.user||device?.owner!==s.device?.owner)return lock();
-    s.book=merge(s.book,book);s.device=device;pending=true;render();
+    if(device?.user!==s.device?.user||device?.owner!==s.device?.owner||device?.profile!==s.device?.profile)return lock();
+    s.book=book;s.device=device;pending=true;render();
   }catch{lock()}
 });
 async function fromEmail(){
