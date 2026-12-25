@@ -1,0 +1,11 @@
+{
+  "name": "Mirna kasa", "short_name": "Mirna kasa",
+  "description": "Lične i porodične finansije", "lang": "sr-Latn",
+  "start_url": "./", "scope": "./", "id": "./",
+  "display": "standalone", "background_color": "#f6f8fa", "theme_color": "#008468",
+  "icons": [
+    {"src": "./icon-192.png", "type":"image/png", "sizes":"192x192"},
+    {"src": "./icon-512.png", "type":"image/png", "sizes":"512x512"},
+    {"src": "./icon.svg", "type":"image/svg+xml", "sizes":"any"}
+  ]
+}
