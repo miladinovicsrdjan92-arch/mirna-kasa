@@ -162,10 +162,10 @@ export function signIn(email=s.device?.email||''){
     ${address(email)}
     ${notice('Veza za prijavu je lična. Otvori je na uređaju na kojem želiš da koristiš kasu.')}
     <p class="hint">Lozinku kase unosiš samo u Mirnoj kasi. Slanje porodičnih poziva još nije uključeno.</p>`,'Pošalji vezu');
-  form('Prijava imejlom','sign-in',`<p>Unesi imejl vlasnika kase ili adresu na koju si dobio poziv. Na svoju adresu ćeš dobiti jednokratni kod.</p>
+  form('Prijava imejlom','sign-in',`<p>Unesi svoj imejl. Ako prvi put pristupaš kao član, koristi adresu na koju je stigao poziv.</p>
     ${address(email)}
     ${link('enter-code','Već imam kod iz poruke')}
-    <p class="hint">Lozinka kase ostaje na uređaju. Kod iz poruke unosiš samo u aplikaciji.</p>`,'Pošalji kod');
+    <p class="hint">Kod važi 10 minuta. Unesi ga samo u Mirnoj kasi.</p>`,'Pošalji kod');
 }
 export function linkSent(email){
   modal('Proveri imejl',`<p>Zahtev je prihvaćen za <b>${esc(email)}</b>. Otvori najnoviju poruku od Supabase-a i izaberi dugme za potvrdu adrese ili prijavu.</p>
@@ -178,6 +178,7 @@ export function verifyForm(email='',fromInvite=false){
   form(fromInvite?'Poziv za Mirnu kasu':'Potvrdi prijavu','verify',`<p>${fromInvite?'Unesi adresu na koju je stigao kod. U sledećem koraku možeš da povežeš kasu ili prihvatiš poziv.':'Proveri adresu i upiši jednokratni kod iz najnovije poruke.'}</p>
     ${address(email)}
     ${field('Kod iz poruke',input('otp','','type="text" inputmode="numeric" minlength="6" maxlength="10" pattern="[0-9]{6,10}" required autocomplete="one-time-code"'))}
+    <p class="hint">Kod važi 10 minuta. Ako u poruci dobiješ samo vezu za prijavu, otvori je na ovom uređaju.</p>
     ${link('sign-in','Zatraži novi kod')}`,'Potvrdi kod');
 }
 const formatDate=value=>new Date(value).toLocaleDateString('sr-Latn',{day:'2-digit',month:'2-digit',year:'numeric'});
@@ -234,6 +235,6 @@ export function revokeForm(m){
     notice(active?'Prestaće razmena budućih izmena. Već preuzete kopije ostaju kod člana. Profil i njegovi unosi ostaju u kasi.':'Prekidamo važenje ovog poziva. Profil i unosi ostaju u kasi.'),title,'destructive');
 }
 export function invitationSent(entry){
-  modal('Poziv je poslat',`<p>Na adresu <b>${esc(entry.email)}</b> poslata je poruka sa kodom. Poziv važi do ${formatDate(entry.expires)}</p>${notice('Lozinku kase podeli uživo. Ako kod istekne, član može da zatraži nov preko prijave.')}
+  modal('Poziv je poslat',`<p>Poruka za <b>${esc(entry.email)}</b> predata je na slanje. Poziv važi do ${formatDate(entry.expires)}</p>${notice('Lozinku kase podeli uživo. Kod važi 10 minuta. Član može da zatraži novi kod bez novog poziva.')}
     <div class="form-actions">${btn('members','Članovi i pozivi')}${btn('close','U redu','','primary')}</div>`);
 }
