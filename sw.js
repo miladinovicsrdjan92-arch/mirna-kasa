@@ -1,5 +1,5 @@
 const PREFIX='mirna-kasa-'+self.registration.scope+'-';
-const CACHE=PREFIX+'v5';
+const CACHE=PREFIX+'v6';
 const FILES=['./','./index.html','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png',
   './dm-sans-latin.woff2','./dm-sans-latin-ext.woff2','./styles.css',
   './app.js','./ui.js','./forms.js','./core.js','./views.js','./charts.js','./icons.js','./import.js',
