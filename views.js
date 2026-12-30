@@ -53,14 +53,13 @@ const metrics=[
   ['net','Neto stanje','Wallet','#fff'],
   ['income','Prihodi','ArrowDownLeft','#009976'],
   ['expense','Troškovi','ArrowUpRight','#f17754'],
-  ['saved','Štednja i ulaganja','PiggyBank','#8870dc'],
-  ['debt','Dugovi','Landmark','#d69529']
+  ['saved','Štednja i ulaganja','PiggyBank','#8870dc']
 ];
 function summary(rows){
   const prev=scope(s.book,s.year?String(Number(period())-1):shift(period(),-1),s.owner,s.currency).rows;
   const before=totals(prev),now=totals(rows);
   return `<div class="metrics">${metrics.map(([id,label,ic,color],i)=>{
-    const diff=now[id]-before[id],good=(id==='expense'||id==='debt')?diff<0:diff>0;
+    const diff=now[id]-before[id],good=id==='expense'?diff<0:diff>0;
     const pct=Math.abs(diff/before[id]*100);
     const trend=before[id]?`<span class="trend ${diff===0?'same':good?'good':'bad'}">${diff!==0?icon(diff>0?'TrendingUp':'TrendingDown',14):''}${s.hide?'••':pct>999?'>999':pct.toFixed(1).replace('.',',').replace(',0','')}%</span> <span class="compared">${s.year?'prema '+(Number(period())-1)+'.':'prema '+months[Number(shift(period(),-1).slice(5))-1].slice(0,3).toLowerCase()+'.'}</span>`:`<span class="compared">${s.year?'Ove godine':'Ovog meseca'}</span>`;
     return `<button type="button" class="metric ${id}" ${act('metric',id)}>
