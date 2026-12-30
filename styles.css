@@ -98,7 +98,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:14px;ma
 .currency{position:relative;display:inline-flex;align-items:center}
 .currency select{width:100%;padding:7px 33px 7px 13px;border:0;appearance:none;background:none;font-size:13px;font-weight:655;min-height:36px}
 .currency .ico{pointer-events:none;position:absolute;right:10px;color:#607285}
-.metrics{display:grid;grid-template-columns:1.09fr repeat(4,minmax(0,1fr));gap:clamp(12px,1.15vw,21px);margin-bottom:var(--gap)}
+.metrics{display:grid;grid-template-columns:1.09fr repeat(3,minmax(0,1fr));gap:clamp(12px,1.15vw,21px);margin-bottom:var(--gap)}
 .metric,.panel{background:white;border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);min-width:0}
 .metric{display:flex;flex-direction:column;align-items:flex-start;position:relative;isolation:isolate;overflow:hidden;gap:0;padding:17px clamp(14px,1.33vw,25px) 18px;text-align:left;justify-content:flex-start}
 .metric:hover{box-shadow:0 4px 12px #192d4510;border-color:#d4dedf}
@@ -373,7 +373,7 @@ summary{font-weight:620}
   .donut{width:145px}
   .key{width:100%;gap:0}
   .key .legend-row{padding:3px 0}
-  .metrics{gap:7px;grid-template-columns:repeat(5,minmax(0,1fr))}
+  .metrics{gap:7px;grid-template-columns:repeat(4,minmax(0,1fr))}
   .metric-label{flex-direction:column;align-items:flex-start;min-height:60px;gap:6px}
   .metric strong{font-size:18px;margin:6px 0}
   .metric{padding:11px}
@@ -423,6 +423,7 @@ summary{font-weight:620}
   .metric-label .tile .ico{width:17px}
   .metric strong{margin:0;grid-column:1/-1;font-size:22px}
   .metric-footer{display:none}
+  .metric.saved{grid-column:1/-1}
   .metric.net{grid-column:1/-1;min-height:122px;display:grid;grid-template-columns:auto 1fr;gap:10px 12px;padding:17px 21px;align-items:center}
   .net .metric-label{font-size:14px;gap:9px}
   .net .metric-label .tile{width:31px;height:31px}
