@@ -1,8 +1,10 @@
-import {active,types,allCategories,months,monthName,esc,scope,totals,breakdown,series,shift,number,colors,sum,norm,monthKey,pad} from './core.js';
+import {active,types,allCategories,months,monthName,esc,scope,totals,breakdown,series,shift,number,colors,sum,monthKey,pad} from './core.js';
 import {state as s,myProfile,editable,accessHint,period,nameOf,displayName,catOf,amt,dateLabel,act,btn,ibtn,link,opts,ownerOpts,typeOpts,catOpts,currenciesOpts,avatar,catTile,tile,brand,nav,navTitle,empty,welcomeArt} from './ui.js';
 import {icon} from './icons.js';
 import {donut,lineChart} from './charts.js';
 import {configured,invitationsReady} from './sync.js';
+import {allocations,categoryAmount} from './core.js';
+import {receiptStats,productName} from './receipts.js';
 
 export const current=()=>scope(s.book,period(),s.owner,s.currency);
 const status=()=>s.demo?'Probni prikaz':s.syncing?'Usklađivanje…':s.syncBad?'Proveri vezu':s.device?'Povezano':'Samo ovaj uređaj';
@@ -42,6 +44,7 @@ function header(){
     <div class="heading"><h1>${navTitle()}</h1>${s.demo?`<button class="demo-tag" ${act('start')}>Primer</button>`:''}</div>
     <button type="button" class="mobile-logo" ${act('page','home')}>${brand()}</button>
     <div class="actions">${s.demo?btn('connect','Prijava','Mail','login-action'):''}<button type="button" class="switcher" ${act('view')}>${avatar(s.owner)}<span>${displayName(s.owner)}</span>${icon('ChevronDown',16)}</button>
+    ${myProfile()?btn('scan','Skeniraj račun','ReceiptText','scan-launch'):''}
     ${btn('new','Novi unos','Plus','primary top-add')}
     ${s.demo?btn('start','Primer','','demo-tag mobile'):ibtn('lock','Zaključaj kasu','LockKeyhole','','icon-btn mobile')}</div>
     </header>${controls?toolbar():''}
@@ -70,16 +73,28 @@ function summary(rows){
   }).join('')}</div>`;
 }
 export function filteredRows(rows){
-  return rows.filter(x=>(!s.kind||s.kind===x.type||(s.kind==='saved'&&['saving','investment'].includes(x.type)))&&(!s.cat||x.category===s.cat)&&(!s.filterOwner||x.owner===s.filterOwner)&&(!s.query||norm([x.title,x.note,catOf(x.category).name,catOf(x.category).en,x.date,number(x.amount)].join(' ')).includes(norm(s.query))));
+  const query=productName(s.query);
+  return rows.filter(x=>{
+    if(s.kind&&s.kind!==x.type&&!(s.kind==='saved'&&['saving','investment'].includes(x.type)))return false;
+    if(s.filterOwner&&x.owner!==s.filterOwner)return false;
+    const parts=allocations(x);
+    if(s.cat&&!parts.some(i=>i.category===s.cat))return false;
+    if(!query)return true;
+    const labels=[...new Set(parts.map(i=>i.category))].flatMap(id=>[catOf(id).name,catOf(id).en]);
+    return productName([x.title,x.note,...labels,x.date,number(x.amount),x.receipt?.number,...(x.receipt?.items.map(i=>i.name)||[])].join(' ')).includes(query);
+  });
 }
 export function rowView(x){
-  const c=catOf(x.category);
+  const category=s.cat||x.category,c=catOf(category);
+  const split=x.receipt&&new Set(allocations(x).map(i=>i.category)).size>1;
+  const label=x.receipt?`Račun · ${split&&!s.cat?'Više kategorija':c.name} · Artikli (${x.receipt.items.length})`:c.name;
+  const amount=s.cat&&x.receipt?categoryAmount(x,category):x.amount;
   return `<button type="button" ${act('detail',x.id)} class="transaction">
-    ${catTile(x.category)}
-    <span class="tx-label"><b>${esc(x.title)}</b><small>${esc(c.name)}${s.page==='entries'&&x.note?' · '+esc(x.note):''}</small></span>
+    ${x.receipt?tile('ReceiptText','#008466'):catTile(category)}
+    <span class="tx-label"><b>${esc(x.title)}</b><small>${esc(label)}${s.page==='entries'&&x.note?' · '+esc(x.note):''}</small></span>
     <span class="tx-owner" aria-label="${displayName(x.owner)}">${avatar(x.owner)}<span>${displayName(x.owner)}</span></span>
     <span class="tx-date" ${x.monthly?'title="Mesečni iznos bez preciznog datuma"':''}>${x.monthly?months[+x.date.slice(5,7)-1].slice(0,3)+'. '+x.date.slice(0,4)+'.':dateLabel(x.date)}</span>
-    <strong class="tx-amount ${x.type}">${s.hide?'':x.type==='income'?'+':'−'}${amt(x.amount,true)}</strong>
+    <strong class="tx-amount ${x.type}">${s.hide?'':x.type==='income'?'+':'−'}${amt(amount,true)}</strong>
     </button>`;
 }
 export function rowsList(rows,home=false){
@@ -96,7 +111,7 @@ function entries(rows){
       ${s.owner==='both'?`<select data-select="filterOwner" aria-label="Čiji je unos"><option value="">Svi unosi</option>${ownerOpts(s.filterOwner,'Samo zajednički')}</select>`:''}
       ${ibtn('clear','Očisti filtere','ListFilter')}
     </div><div class="count-line"><span id="row-count">Broj unosa · ${found.length}</span>${link('clear','Očisti filtere')}</div>
-    <div id="rows">${rowsList(found)}</div>
+    ${s.cat?'<p class="hint">Kod podeljenih računa vidiš samo iznos izabrane kategorije. Otvori račun za sve artikle.</p>':''}<div id="rows">${rowsList(found)}</div>
   </section>`;
 }
 export const progress=(actual,budget,cl='#13ac86')=>`<div class="bar"><span style="width:${budget?Math.min(100,actual/budget*100):0}%;background:${actual>budget?'#ee795d':cl}"></span></div>`;
@@ -113,11 +128,36 @@ function budgetPanel(groups,small=false){
       ${!small&&x.planned?`<span class="hint ${x.amount>x.planned?'negative':''}">${x.amount>x.planned?'Preko plana':'Preostalo'} ${amt(Math.abs(x.planned-x.amount),true)}</span>`:''}</button>`).join('')}</div>`:empty('Target','Nema planiranih iznosa','Odredi koliko želiš da potrošiš ovog meseca.',small?btn('plan','Dodaj plan','Plus'):'')}
   </section>`;
 }
+export function productList(products,query='',limit=6){
+  const search=productName(query);
+  const matches=products.filter(p=>!search||productName(p.name+' '+p.key).includes(search));
+  if(!matches.length)return '<p class="hint">Nema takvog artikla u izabranom periodu.</p>';
+  return matches.slice(0,limit).map(p=>{
+    const latest=p.history[0],diff=latest.unit-p.previous;
+    const change=!s.hide&&diff&&p.previous>0?`<span class="${diff>0?'negative':'positive'}">${diff>0?'+':''}${(100*diff/p.previous).toFixed(1).replace('.',',')}%</span>`:'';
+    return `<button type="button" class="product-row" ${act('product',p.key)}>
+      <span><b>${esc(p.name)}</b><small>Poslednja cena · ${amt(latest.unit)} ${change}</small></span>
+      <span><b>${amt(p.amount,true)}</b><small>Kupovine · ${p.count}</small></span>${icon('ChevronRight',16)}</button>`;
+  }).join('')+(matches.length>limit?btn('products-more','Prikaži sve artikle','','secondary center'):'');
+}
+function productReport(rows){
+  const stats=receiptStats(rows);
+  if(!stats.count)return '';
+  return `<section class="panel product-panel">
+    <div class="panel-title"><h2>Artikli i cene</h2>${tile('ShoppingBasket','#07846c')}</div>
+    <p class="hint">Samo računi sa artiklima · ${stats.count} · ${amt(stats.amount,true)}</p>
+    <details><summary>Potrošnja po prodavnicama</summary>${stats.shops.map(x=>`<div class="receipt-line"><div><b>${esc(x.name)}</b><small>Kupovine · ${x.count}</small></div><b>${amt(x.amount,true)}</b></div>`).join('')}</details>
+    <label class="search">${icon('Search',18)}<input id="product-query" type="search" aria-label="Pretraži artikle" placeholder="Pretraži artikle"></label>
+    <div id="products">${productList(stats.products)}</div>
+    <p class="hint">Desno je ukupna potrošnja. Dodirni artikal za cene po prodavnicama i datumima. Poređenje je sa prethodnim danom kupovine u ovom periodu.</p>
+  </section>`;
+}
 function reports(rows,plans){
   const unknown=s.year?[]:rows.filter(x=>x.monthly);
   const data=series(s.year?rows:rows.filter(x=>!x.monthly),period()), t=totals(rows);
   const line=(label,t,planned)=>`<tr><th>${label}</th>${[t.income,t.expense,t.saving,t.investment,t.debt,t.net,...(s.year?[planned]:[])].map(n=>`<td>${amt(n)}</td>`).join('')}</tr>`;
   return `<div class="grid charts">${lineChart(rows)}${donut(breakdown(rows,plans))}</div>
+    ${productReport(rows)}
     <section class="panel report">
       <div class="panel-title"><h2>${s.year?'Po mesecima':'Po danima'} · ${s.currency}</h2>${ibtn('metric','Kako se računa saldo','Info','net')}</div>
       <div class="scroll"><table><thead><tr><th>${s.year?'Mesec':'Dan'}</th><th>Prihodi</th><th>Troškovi</th><th>Štednja</th><th>Ulaganja</th><th>Otplata duga</th><th>Neto</th>${s.year?'<th>Plan troškova</th>':''}</tr></thead>
@@ -164,7 +204,7 @@ export function pageView(){
     case 'reports': main=reports(rows,plans);break;
     case 'categories': main=categoryPage();break;
     case 'settings': main=settings();break;
-    default:main=summary(rows)+`<div class="grid charts">${lineChart(rows)}${donut(groups)}</div>
+    default:main=summary(rows)+(myProfile()?btn('scan','Skeniraj račun','ReceiptText','scan-launch'):'')+`<div class="grid charts">${lineChart(rows)}${donut(groups)}</div>
       <div class="grid bottom"><section class="panel recent"><div class="panel-title"><h2>Poslednje transakcije</h2>${link('page','Vidi sve','entries')}</div>${rowsList(rows,true)}</section>${budgetPanel(groups,true)}</div>`;
   }
   return `<div class="layout">${sidebar()}<main><div class="main-inner">${header()}<div class="mobile-title"><h1>${navTitle()}</h1></div>${main}
