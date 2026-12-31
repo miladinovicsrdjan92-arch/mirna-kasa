@@ -3,6 +3,7 @@ import {state as s,myProfile,editable,accessHint,displayName,period,catOf,amt,da
 import {today,monthKey,monthName,months,pad,esc,types,inputAmount,number,active,totals,breakdown,sum} from './core.js';
 import {actionRow,current,progress} from './views.js';
 import {configured,invitationsReady} from './sync.js';
+import {categoryAmount} from './core.js';
 
 export const dialog=document.getElementById('dialog');
 export const field=(label,content,cls='')=>`<label class="field ${cls}"><span>${label}</span>${content}</label>`;
@@ -73,6 +74,7 @@ export function entryForm(x){
   const date=x?.date||(today().startsWith(period())?today():s.month+'-01');
   form(x?'Izmeni transakciju':'Novi unos','entry',`
   ${s.demo?`<div class="demo-note">Probni prikaz · unos je privremen. ${link('start','Otvori svoju kasu')}</div>`:''}
+  ${!x?btn('scan','Skeniraj račun','ReceiptText','scan-launch'):''}
   ${input('id',x?.id,'type="hidden"')}${input('rev',x?.rev,'type="hidden"')}
   <div class="type-tabs">${Object.entries(types).map(([id,n])=>`<label><input type="radio" name="type" value="${id}" ${id===type?'checked':''}><span>${n}</span></label>`).join('')}</div>
   <div class="pair amount-pair">${moneyField(x)}${curField(x)}</div>
@@ -84,12 +86,31 @@ export function entryForm(x){
   `,x?'Sačuvaj izmene':'Sačuvaj unos','wide');
 }
 export function detail(x){
+  if(x.receipt)return receiptDetail(x);
   modal('Detalji transakcije',`<div class="focus-detail">${catTile(x.category)}<h3>${esc(x.title)}</h3>
    <strong class="${x.type==='income'?'positive':''}">${x.type==='income'?'+':'−'}${s.hide?'••••':number(x.amount)} ${x.currency}</strong></div>
   <dl>${[['Vrsta',types[x.type]],['Kategorija',esc(catOf(x.category).name)],['Profil',displayName(x.owner)],[x.monthly?'Mesec':'Datum',x.monthly?monthName(x.date):dateLabel(x.date)]].map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
   <p class="description">${esc(x.note||'Bez opisa')}</p>
   ${editable(x.owner)?`<div class="form-actions">${btn('delete','Obriši','Trash2','danger-text',x.id)}${btn('edit','Izmeni','Pencil','primary',x.id)}</div>`:
     `<div class="notice readonly">${icon('Eye',18)}<span><b>Samo za pregled</b><br>${myProfile()?'Ovu stavku može da menja samo član kome pripada.':'Za izmene se prijavi svojim imejlom.'}</span></div>`}`);
+}
+export function receiptGroups(row){
+  return `<div class="receipt-groups">${breakdown([row],[]).map(g=>`<div>${catTile(g.id)}<span>${esc(catOf(g.id).name)}</span><b>${amt(g.amount)}</b></div>`).join('')}</div>`;
+}
+function receiptDetail(row){
+  const r=row.receipt;
+  modal('Detalji računa',`<div class="receipt-top"><div><h3>${esc(row.title)}</h3>
+    <small>${dateLabel(row.date)} · ${displayName(row.owner)}${r.payment?' · '+esc(r.payment):''}</small></div>
+    <strong>${amt(row.amount,true)}</strong></div>
+    ${receiptGroups(row)}
+    <h3 class="receipt-caption">Artikli <small>· ${r.items.length}</small></h3>
+    <div class="receipt-list">${r.items.map(i=>`<div class="receipt-line"><div><b>${esc(i.name)}</b>
+      <small>${esc(catOf(r.single?row.category:i.category).name)} · ${String(i.quantity).replace('.',',')} × ${amt(i.unit)}</small></div><b>${amt(i.amount)}</b></div>`).join('')}</div>
+    <div class="receipt-sum">Ukupno <b>${amt(row.amount,true)}</b></div>
+    ${r.number?`<p class="hint">PFR broj · ${esc(r.number)}</p>`:''}
+    ${row.note?`<p class="description">${esc(row.note)}</p>`:''}
+    ${editable(row.owner)?`<div class="form-actions">${btn('delete','Obriši','Trash2','danger-text',row.id)}${btn('edit','Izmeni','Pencil','primary',row.id)}</div>`:
+      `<div class="notice readonly">${icon('Eye',18)} Samo za pregled</div>`}`,'wide');
 }
 export function planForm(p,category){
   form(p?'Izmeni plan':'Novi plan troškova','plan',`
@@ -102,7 +123,7 @@ export function planForm(p,category){
     'Sačuvaj plan','',p?btn('delete-plan','Obriši','','danger-text',p.id):'');
 }
 export function planDetail(id){
-  const {rows,plans}=current(),list=plans.filter(p=>p.category===id).sort((a,b)=>a.month.localeCompare(b.month)),spent=sum(rows.filter(x=>x.category===id));
+  const {rows,plans}=current(),list=plans.filter(p=>p.category===id).sort((a,b)=>a.month.localeCompare(b.month)),spent=rows.reduce((n,x)=>n+categoryAmount(x,id),0);
   modal(esc(catOf(id).name),`<p>Potrošeno ${amt(spent,true)} od planiranih ${amt(sum(list),true)}</p>${progress(spent,sum(list))}
     ${list.some(p=>editable(p.owner))?'<p class="hint">Izaberi svoj ili zajednički plan za izmenu.</p>':''}
     ${list.map(p=>editable(p.owner)?actionRow('edit-plan','CalendarDays',monthName(p.month)+' · '+displayName(p.owner),amt(p.amount,true),p.id):
@@ -237,4 +258,16 @@ export function revokeForm(m){
 export function invitationSent(entry){
   modal('Poziv je poslat',`<p>Poruka za <b>${esc(entry.email)}</b> predata je na slanje. Poziv važi do ${formatDate(entry.expires)}</p>${notice('Lozinku kase podeli uživo. Kod važi 10 minuta. Član može da zatraži novi kod bez novog poziva.')}
     <div class="form-actions">${btn('members','Članovi i pozivi')}${btn('close','U redu','','primary')}</div>`);
+}
+
+export function productHistory(p){
+  if(!p)throw Error('Artikal više nije u ovom pregledu.');
+  const low=p.cheapest;
+  modal('Istorija cena',`<div class="receipt-top"><div><h3>${esc(p.name)}</h3><small>Ukupna potrošnja · ${p.count} kupovina</small></div>
+    <strong>${amt(p.amount,true)}</strong></div>
+    <div class="receipt-sum"><div>Najniža cena<br><small>${esc(low.shop)} · ${dateLabel(low.date)}</small></div><b>${amt(low.unit,true)}</b></div>
+    <p class="hint">Prikazane su jedinične cene. ${p.key.startsWith('gtin:')?'Artikli su povezani po bar-kodu.':'Artikli su povezani po nazivu. Proveri da li je pakovanje isto.'} Izaberi kupovinu za ceo račun.</p>
+    ${p.history.map(x=>`<button class="product-row" type="button" ${act('detail',x.id)}>
+      <span><b>${esc(x.shop)}</b><small>${dateLabel(x.date)} · Količina ${String(x.quantity).replace('.',',')}</small></span>
+      <b>${amt(x.unit,true)}</b>${icon('ChevronRight',16)}</button>`).join('')}`,'wide');
 }
