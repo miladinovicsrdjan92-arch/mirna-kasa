@@ -1,8 +1,8 @@
 const PREFIX='mirna-kasa-'+self.registration.scope+'-';
-const CACHE=PREFIX+'v7';
+const CACHE=PREFIX+'v8';
 const FILES=['./','./index.html','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png',
   './dm-sans-latin.woff2','./dm-sans-latin-ext.woff2','./styles.css',
-  './app.js','./ui.js','./forms.js','./core.js','./views.js','./charts.js','./icons.js','./import.js',
+  './app.js','./scan.js','./receipts.js','./receipt-worker.js','./qr-reader.js','./ui.js','./forms.js','./core.js','./views.js','./charts.js','./icons.js','./import.js',
   './demo.js','./vault.js','./sync.js','./sync-config.js'];
 const allowed=new Set(FILES.map(file=>new URL(file,self.registration.scope).href));
 self.addEventListener('install',e=>e.waitUntil((async()=>{

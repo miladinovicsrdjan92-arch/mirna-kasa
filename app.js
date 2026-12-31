@@ -2,11 +2,13 @@ import {state as s,myProfile,displayName,btn,nav,amt,brand,catOpts,typeOpts,opts
 import {active,allCategories,addProfile,esc,monthKey,shift,today,validDate,parseAmount,checkBook,newBook,put,remove,savePlan,planKey,rev,breakdown,norm,requireEdit,checkChanges,mergeForProfile} from './core.js';
 import {readLocal,writeLocal,localSession,makeKey,openBook,remoteBook,unseal,STORAGE} from './vault.js';
 import {example} from './demo.js';
-import {pageView,rowsList,current,filteredRows,actionRow} from './views.js';
+import {pageView,rowsList,current,filteredRows,actionRow,productList} from './views.js';
+import {receiptStats} from './receipts.js';
 import * as ui from './forms.js';
 import {chartData,pointAt,donut} from './charts.js';
 import {configured,invitationsReady,sendCode,verifyEmailLink,verifyCode,refresh,readRemote,reconcile,api,disconnect,acceptInvite,members,invite,revoke} from './sync.js';
 import {readBudget,readCSV,remap,inspectImport,applyImport} from './import.js';
+import {scanner,clearScanner,pauseScanner,review,commitScan} from './scan.js';
 
 const {modal,form,input,field,dialog}=ui;
 const app=document.getElementById('app'),toast=document.getElementById('toast');
@@ -18,6 +20,7 @@ function notify(text){
   noticeTimer=setTimeout(()=>{toast.hidden=true},3800);
 }
 function clean(){
+  clearScanner();
   staged=null;restored=null;roster=[];pendingLogin=null;dialog.replaceChildren();
 }
 function close(){
@@ -141,7 +144,7 @@ function find(id,table='entries'){
   return found;
 }
 async function command(action,id,button){
-  if(['new','plan','preferences','category','add-profile','restore','import','invite'].includes(action)&&s.book&&!myProfile())return ui.signIn();
+  if(['scan','new','plan','preferences','category','add-profile','restore','import','invite'].includes(action)&&s.book&&!myProfile())return ui.signIn();
   if(['edit','delete','edit-plan','delete-plan'].includes(action)){
     const row=find(id,action.endsWith('-plan')?'plans':'entries');
     requireEdit(myProfile(),row.owner);
@@ -149,9 +152,12 @@ async function command(action,id,button){
   switch(action){
     case 'page':if(nav.some(([k])=>k===id))return navigate(id);return;
     case 'more':return modal('Još opcija',nav.slice(3).map(([id,label,ic])=>actionRow('page',ic,label,'',id)).join('')+actionRow('profile','UserRound','Moj profil',myProfile()?displayName(myProfile()):'Prijavi se za izmene')+(s.demo?actionRow('start','Wallet','Otvori svoju kasu','Iz primera u ličnu evidenciju.'):actionRow('lock','LockKeyhole','Zaključaj kasu','')));
-    case 'new':return ui.entryForm();
-    case 'edit':return ui.entryForm(find(id));
+    case 'scan':return scanner();
+    case 'new':clearScanner();return ui.entryForm();
+    case 'edit':return find(id).receipt?review(find(id)):ui.entryForm(find(id));
     case 'detail':return ui.detail(find(id));
+    case 'product':return ui.productHistory(receiptStats(current().rows).products.find(p=>p.key===id));
+    case 'products-more':return showProducts(Infinity);
     case 'delete':case 'delete-plan':{
       const plan=action==='delete-plan',item=find(id,plan?'plans':'entries');
       return form(plan?'Obriši plan?':'Obriši transakciju?','delete',input('id',id,'type="hidden"')+input('rev',item.rev,'type="hidden"')+input('table',plan?'plans':'entries','type="hidden"')+`<p>${plan?'Samo plan će biti uklonjen. Transakcije ostaju sačuvane.':esc(item.title)+' · '+amt(item.amount,true)} Ova promena važi za sve članove.</p>`,'Obriši','destructive');
@@ -321,6 +327,14 @@ async function submitForm(target){
   for(const k in f)if(typeof f[k]==='string'&&!['password','repeat'].includes(k))f[k]=f[k].trim();
   const version=sessionVersion;
   switch(target.dataset.form){
+    case 'receipt':{
+      let row;
+      if(await change(b=>{row=commitScan(target,b,myProfile())})){
+        resetFilters();
+        saved('Račun je sačuvan.',{currency:row.currency,month:row.date.slice(0,7),owner:s.owner===row.owner?s.owner:'both'});
+      }
+      return;
+    }
     case 'unlock':{
       const {keys,book}=await openBook(f.password,readLocal().vault);
       const device=await localSession(keys).catch(()=>null);
@@ -537,8 +551,13 @@ document.addEventListener('change',e=>{
     t.form.elements.category.innerHTML=catOpts(t.value,t.value==='expense'?'food':'');
   }else if(t.name==='reverse'&&staged)mapImport(t.value==='yes');
 });
+function showProducts(limit){
+  const input=document.getElementById('product-query');
+  if(input)document.getElementById('products').innerHTML=productList(receiptStats(current().rows).products,input.value,limit);
+}
 document.addEventListener('input',e=>{
   const t=e.target;
+  if(t.id==='product-query')return showProducts(6);
   if(t.id==='query'){
     s.query=t.value;s.limit=50;
     const rows=filteredRows(current().rows);
@@ -578,7 +597,8 @@ function checkIdle(){
 }
 for(const ev of ['pointerdown','keydown','touchstart','scroll'])document.addEventListener(ev,()=>{checkIdle();lastTouch=Date.now()},{passive:true,capture:true});
 setInterval(()=>{if(!checkIdle())sync()},15000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!checkIdle())sync()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseScanner();else if(!checkIdle())sync()});
+window.addEventListener('pagehide',pauseScanner);
 window.addEventListener('online',()=>sync(true));
 window.addEventListener('pageshow',()=>checkIdle());
 window.addEventListener('storage',async e=>{
