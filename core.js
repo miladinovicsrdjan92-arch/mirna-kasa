@@ -26,6 +26,15 @@ const intFormat=new Intl.NumberFormat('de-DE',{maximumFractionDigits:0}), decFor
 export const number = cents => (cents%100?decFormat:intFormat).format(cents/100);
 export const inputAmount = cents => cents ? String(cents/100).replace('.',','):'';
 export const sum = list => list.reduce((n,x)=>n+x.amount,0);
+// One record (and one owner) per receipt. Only category views split it.
+export const receiptId=number=>'fiscal:'+number;
+export const allocations=row=>row.receipt&&!row.receipt.single?row.receipt.items:[row];
+export const categoryAmount=(row,id)=>sum(allocations(row).filter(x=>x.category===id));
+export function primaryCategory(items){
+  const groups=new Map();
+  for(const i of items)groups.set(i.category,(groups.get(i.category)||0)+i.amount);
+  return [...groups].sort((a,b)=>b[1]-a[1])[0]?.[0];
+}
 export const colors = ['#11af8b','#9180e8','#ffab70','#65a6f6','#ed7ca7','#edc65e','#89baa6','#a5afc2'];
 export const categories = [
   ['rent','Stanovanje','House','Mortgage / Rent'],
@@ -188,7 +197,23 @@ export function checkBook(db){
       if(typeof item.owner!=='string'||(item.owner!=='both'&&!Object.hasOwn(db.settings.names,item.owner))||!currencies.includes(item.currency)||!Number.isSafeInteger(item.amount)||item.amount<=0||item.amount>99999999999999)bad();
       if(key==='plans'){
         if(!validDate(item.month+'-01')||cats.get(item.category)!=='expense'||item.id!==planKey(item))bad();
-      }else if(!validDate(item.date)||!label(item.title,120)||typeof item.note!=='string'||item.note.length>1500||!Object.hasOwn(types,item.type)||cats.get(item.category)!==item.type)bad();
+      }else{
+        if(!validDate(item.date)||!label(item.title,120)||typeof item.note!=='string'||item.note.length>1500||!Object.hasOwn(types,item.type)||cats.get(item.category)!==item.type)bad();
+        if(item.receipt!==undefined){
+          const r=item.receipt;
+          if(item.type!=='expense'||!r||!['qr','photo'].includes(r.source)||!Array.isArray(r.items)||!r.items.length||r.items.length>1000||
+            typeof r.single!=='boolean'||typeof r.payment!=='string'||r.payment.length>120||typeof r.number!=='string')bad();
+          if((r.number||r.source==='qr')&&(!/^[A-Z0-9]{8}-[A-Z0-9]{8}-\d{1,12}$/.test(r.number)||item.id!==receiptId(r.number)))bad();
+          if(r.source==='qr'&&item.currency!=='RSD')bad();
+          for(const i of r.items){
+            if(!i||!label(i.name,2048)||cats.get(i.category)!=='expense'||!Number.isFinite(i.quantity)||i.quantity<=0||i.quantity>1e10||
+              ![i.unit,i.amount].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=99999999999999)||
+              (i.gtin!==undefined&&(typeof i.gtin!=='string'||!/^\d{8,14}$/.test(i.gtin)))||
+              (i.learned!==undefined&&!id(i.learned)))bad();
+          }
+          if(sum(r.items)!==item.amount||(!r.single&&item.category!==primaryCategory(r.items)))bad();
+        }else if(item.id.startsWith('fiscal:'))bad();
+      }
     }
   }
   return db;
@@ -214,7 +239,7 @@ export function breakdown(rows,plans){
     m.get(row.category)[key]+=row.amount;
   }
   for(const p of plans)add(p,'planned');
-  for(const r of rows)if(r.type==='expense')add(r,'amount');
+  for(const r of rows)if(r.type==='expense')for(const item of allocations(r))add(item,'amount');
   return [...m.values()].sort((a,b)=>b.amount-a.amount||b.planned-a.planned);
 }
 export function series(rows,period){
